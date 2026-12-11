@@ -1,0 +1,57 @@
+{
+  "name": "aarambh-revamp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aarambh onboarding: payments, portal access, document upload, reminders and CS dashboard",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:integrity": "node scripts/check-integrity.mjs",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx scripts/migrate.mts",
+    "create-admin": "tsx scripts/create-admin.mts",
+    "verify": "npm run check:integrity && npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1188.0",
+    "@aws-sdk/s3-presigned-post": "3.1188.0",
+    "@aws-sdk/s3-request-presigner": "3.1188.0",
+    "@fontsource/poppins": "5.2.7",
+    "archiver": "8.0.0",
+    "bcryptjs": "3.0.3",
+    "browser-image-compression": "2.0.2",
+    "drizzle-orm": "0.45.4",
+    "jose": "6.3.1",
+    "lucide-react": "1.89.0",
+    "next": "15.5.29",
+    "postgres": "3.4.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/archiver": "8.0.0",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=20.18"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "8.5.34"
+    }
+  }
+}

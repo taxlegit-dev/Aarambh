@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+/* Design tokens taken from the existing Aarambh website:
+   brand #4936A9, Poppins, gray-900/700/600/500 text, gray-200/300 borders,
+   rounded-lg controls, rounded-xl/2xl cards, blue-500 focus ring → brand ring here. */
+@theme {
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand: #4936a9;
+  --color-brand-dark: #382985;
+  --color-brand-soft: #efecfa;
+  --color-brand-ring: #8b7fd6;
+
+  --color-success: #15803d; /* green-700, as in the old site */
+  --color-success-soft: #ecfdf3;
+  --color-warning: #92400e;
+  --color-warning-soft: #fff7e6;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fef2f2;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-gray-50 text-gray-900 antialiased;
+}
+
+/* iOS zooms into inputs smaller than 16px */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

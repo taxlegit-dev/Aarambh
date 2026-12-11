@@ -1,0 +1,34 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install (no install scripts)
+        run: npm ci --ignore-scripts
+      - name: Integrity check (hidden code, install hooks)
+        run: node scripts/check-integrity.mjs
+      - name: Dependency audit
+        run: npm audit --omit=dev --audit-level=high
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Tests (unit + workflow on in-memory Postgres)
+        run: npx vitest run
+      - name: Build
+        run: npx next build
+        env:
+          SESSION_SECRET: ci-only-session-secret-not-used-anywhere-else
+          DATA_ENCRYPTION_KEY: ci-only-encryption-key-not-used-anywhere-else

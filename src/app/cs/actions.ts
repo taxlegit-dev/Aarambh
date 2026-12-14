@@ -13,7 +13,7 @@ import { changeStage, createApplicationRecord, createApplicationSchema, getAppli
 import { audit } from "@/services/audit";
 import { reviewDocument } from "@/services/documents";
 import { approveName, markNameApplied, rejectName } from "@/services/names";
-import { confirmPayment, requestFinalPayment, resendPaymentLink, sendBookingRequest } from "@/services/payments";
+import { clearPaymentAlert, confirmPayment, requestFinalPayment, resendPaymentLink, sendBookingRequest } from "@/services/payments";
 import { sendReminderNow, setReminderState } from "@/services/reminders";
 import { sendWhatsApp } from "@/services/whatsapp";
 
@@ -91,6 +91,12 @@ export const confirmPaymentAction = async (_p: ActionState, f: FormData) =>
     const reference = z.string().trim().min(3, "Enter the UTR / UPI reference").max(100).parse(f.get("reference"));
     const r = await confirmPayment({ applicationId: appId(f), kind: kindOf(f), method: "MANUAL", manualReference: reference, actor: actor(s) });
     return r.alreadyPaid ? "This payment was already recorded." : "Payment recorded. The client has been notified.";
+  });
+
+export const clearPaymentAlertAction = async (_p: ActionState, f: FormData) =>
+  run(f, async (s) => {
+    await clearPaymentAlert(appId(f), actor(s));
+    return "Marked as resolved.";
   });
 
 export const resendLinkAction = async (_p: ActionState, f: FormData) =>

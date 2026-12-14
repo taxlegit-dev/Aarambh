@@ -15,7 +15,7 @@ import { createAccessLink } from "@/lib/auth";
 import { formatINR } from "@/lib/money";
 import { audit, SYSTEM } from "./audit";
 import { getApplicationWithClient, recountPending } from "./applications";
-import { ensureActivePayment } from "./payments";
+import { ensureActivePayment, payUrl } from "./payments";
 import { sendWhatsApp } from "./whatsapp";
 
 const DAY = 86_400_000;
@@ -87,8 +87,8 @@ async function escalate(app: Application, now: Date, why: string): Promise<Outco
 async function bookingFollowup(app: Application, now: Date): Promise<Outcome> {
   if (app.paymentFollowups >= MAX_BOOKING_FOLLOWUPS) return escalate(app, now, "booking_unpaid_after_followups");
   const { client } = await getApplicationWithClient(app.id);
-  const active = await ensureActivePayment(app.id, "BOOKING", { notifyOnReissue: false });
-  if (!active || "paid" in active) {
+  const active = await ensureActivePayment(app.id, "BOOKING");
+  if ("paid" in active) {
     await getDb().update(applications).set({ reminderStatus: "STOPPED", nextReminderAt: null }).where(eq(applications.id, app.id));
     return "stopped";
   }
@@ -96,7 +96,7 @@ async function bookingFollowup(app: Application, now: Date): Promise<Outcome> {
     template: "bookingFollowup",
     phone: client.phone,
     userName: client.name,
-    params: [client.name, formatINR(active.request.amount), active.request.shortUrl!],
+    params: [client.name, formatINR(active.request.amount), payUrl(app.id, "BOOKING")],
     applicationId: app.id,
   });
   const sent = app.paymentFollowups + 1;

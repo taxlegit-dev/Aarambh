@@ -1,5 +1,5 @@
 import "server-only";
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "@/lib/env";
@@ -7,15 +7,34 @@ import { AppError } from "@/lib/errors";
 
 let client: S3Client | null = null;
 
+/**
+ * One client for AWS S3 (production) and MinIO (local). Switching is settings only:
+ *  - MinIO: S3_ENDPOINT + access keys (path-style URLs, as MinIO expects)
+ *  - AWS:   no S3_ENDPOINT; access keys optional: without them the SDK uses the server's IAM role
+ */
+export function storageClientConfig(e = env()): S3ClientConfig {
+  const custom = Boolean(e.S3_ENDPOINT);
+  return {
+    region: e.AWS_REGION,
+    ...(custom
+      ? {
+          endpoint: e.S3_ENDPOINT,
+          forcePathStyle: true,
+          // Only send checksums S3 requires; some S3-compatible stores reject the SDK's newer defaults.
+          requestChecksumCalculation: "WHEN_REQUIRED" as const,
+          responseChecksumValidation: "WHEN_REQUIRED" as const,
+        }
+      : {}),
+    ...(e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY
+      ? { credentials: { accessKeyId: e.AWS_ACCESS_KEY_ID, secretAccessKey: e.AWS_SECRET_ACCESS_KEY } }
+      : {}),
+  };
+}
+
 function s3(): { client: S3Client; bucket: string } {
   const e = env();
-  if (!e.S3_BUCKET || !e.AWS_ACCESS_KEY_ID || !e.AWS_SECRET_ACCESS_KEY) {
-    throw new AppError("File storage is not configured yet.", 503, "STORAGE_NOT_CONFIGURED");
-  }
-  client ??= new S3Client({
-    region: e.AWS_REGION,
-    credentials: { accessKeyId: e.AWS_ACCESS_KEY_ID, secretAccessKey: e.AWS_SECRET_ACCESS_KEY },
-  });
+  if (!e.S3_BUCKET) throw new AppError("File storage is not configured yet.", 503, "STORAGE_NOT_CONFIGURED");
+  client ??= new S3Client(storageClientConfig(e));
   return { client, bucket: e.S3_BUCKET };
 }
 

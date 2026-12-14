@@ -1,5 +1,5 @@
 import "server-only";
-import { getDb } from "@/db";
+import { getDb, type DbOrTx } from "@/db";
 import { auditLogs } from "@/db/schema";
 
 export type Actor =
@@ -11,8 +11,8 @@ export type Actor =
 
 export const SYSTEM: Actor = { type: "SYSTEM" };
 
-export async function audit(applicationId: string | null, actor: Actor, action: string, data?: Record<string, unknown>) {
-  await getDb()
+export async function audit(applicationId: string | null, actor: Actor, action: string, data?: Record<string, unknown>, exec: DbOrTx = getDb()) {
+  await exec
     .insert(auditLogs)
     .values({
       applicationId,

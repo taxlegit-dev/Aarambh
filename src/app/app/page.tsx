@@ -38,8 +38,8 @@ function journey(stage: Stage): Step[] {
 
 async function activeLink(applicationId: string, kind: PaymentKind) {
   try {
-    const r = await ensureActivePayment(applicationId, kind, { notifyOnReissue: true });
-    if (r && "request" in r) return { url: r.request.shortUrl, error: null };
+    const r = await ensureActivePayment(applicationId, kind);
+    if ("request" in r) return { url: r.request.shortUrl, error: null };
     return { url: null, error: null };
   } catch (e) {
     return { url: null, error: e instanceof AppError ? e.message : "The payment link isn't available right now." };

@@ -16,9 +16,13 @@ export async function claimEvent(source: string, externalId: string, payload: un
   return { fresh: !existing?.processedAt, id: existing!.id };
 }
 
-export async function finishEvent(id: string, error?: string) {
+/**
+ * Marks an event done. With an error it stays open so the provider's retry runs it again,
+ * unless `retryable` is false (a permanent problem that a retry can't fix).
+ */
+export async function finishEvent(id: string, error?: string, retryable = true) {
   await getDb()
     .update(webhookEvents)
-    .set({ processedAt: error ? null : new Date(), error: error ?? null })
+    .set({ processedAt: error && retryable ? null : new Date(), error: error ?? null })
     .where(eq(webhookEvents.id, id));
 }

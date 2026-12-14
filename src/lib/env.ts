@@ -15,6 +15,8 @@ const schema = z.object({
   AWS_ACCESS_KEY_ID: z.string().optional(),
   AWS_SECRET_ACCESS_KEY: z.string().optional(),
   S3_BUCKET: z.string().optional(),
+  // Set only for an S3-compatible store such as MinIO (e.g. http://localhost:9000). Leave empty for AWS S3.
+  S3_ENDPOINT: z.string().url().optional().or(z.literal("")),
 
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default("gpt-4o-mini"),
@@ -28,7 +30,9 @@ const schema = z.object({
 
   BOOKING_AMOUNT: z.coerce.number().int().positive().default(2000),
 
-  AISENSY_API_KEY: z.string().optional(),
+  SMARTPING_AUTH_KEY: z.string().optional(),
+  // Language code the templates were approved in (SmartPing lang_code), e.g. "en" or "en_US"
+  SMARTPING_LANG: z.string().default("en"),
 
   ZOHO_WEBHOOK_SECRET: z.string().optional(),
   ZOHO_ACCOUNTS_URL: z.string().default("https://accounts.zoho.in"),

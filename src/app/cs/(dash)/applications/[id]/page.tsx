@@ -21,6 +21,7 @@ import {
   callDoneAction,
   cancelAction,
   completeAction,
+  clearPaymentAlertAction,
   confirmPaymentAction,
   nameAppliedAction,
   rejectNameAction,
@@ -92,7 +93,14 @@ export default async function ApplicationPage({ params, searchParams }: { params
         </div>
       </div>
 
-      {app.needsCall && (
+      {app.paymentAlert && (
+        <Banner tone="danger" role="alert" icon={<PhoneCall size={20} className="text-danger" />} title="Payment needs attention">
+          {app.paymentAlert}
+          <ActionForm action={clearPaymentAlertAction} hidden={hid} submit="Mark resolved" variant="secondary" className="mt-2 max-w-md" confirm="Mark this payment issue as resolved?" />
+        </Banner>
+      )}
+
+      {app.needsCall && !app.paymentAlert && (
         <Banner tone="danger" role="alert" icon={<PhoneCall size={20} className="text-danger" />} title="Please call the client">
           {app.stage === "BOOKING_PENDING" ? "3 booking reminders sent without payment." : "4 document reminders sent and documents are still pending."}
           <ActionForm action={callDoneAction} hidden={hid} submit="Log call" variant="secondary" className="mt-2 max-w-md">

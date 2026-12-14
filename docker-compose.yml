@@ -1,0 +1,28 @@
+# Local development services. Start: docker compose up -d   Then once: npm run storage:init
+#
+# MinIO stands in for AWS S3 locally. MinIO Inc. no longer publishes free community images, so this
+# uses the community-maintained build pgsty/minio, pinned to an exact digest (supply-chain safety).
+# Update deliberately: change the tag AND digest together.
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000" # S3 API (local machine only)
+      - "127.0.0.1:9001:9001" # web console: http://localhost:9001
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:-aarambh-local}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:-aarambh-local-secret-change-me}
+      # The browser uploads straight to storage, so the app's origin must be allowed.
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:3000,${APP_URL:-http://localhost:3000}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  minio-data:

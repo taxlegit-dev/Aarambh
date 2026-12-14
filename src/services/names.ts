@@ -7,7 +7,7 @@ import { createAccessLink, generateClientPassword, hashPassword } from "@/lib/au
 import { formatINR } from "@/lib/money";
 import { audit, type Actor } from "./audit";
 import { changeStage, feeSplitFor, getApplicationWithClient } from "./applications";
-import { ensureActivePayment } from "./payments";
+import { ensureActivePayment, payUrl } from "./payments";
 import { sendWhatsApp } from "./whatsapp";
 
 // Name application, as agreed: CS files the name after the booking payment.
@@ -71,8 +71,8 @@ export async function approveName(applicationId: string, approvedName: string, a
   // page creates a fresh link (or shows the UPI QR) when the client opens it.
   let payLink = portalLink;
   try {
-    const active = await ensureActivePayment(applicationId, "ADVANCE", { notifyOnReissue: false });
-    if (active && "request" in active) payLink = active.request.shortUrl!;
+    const active = await ensureActivePayment(applicationId, "ADVANCE");
+    if ("request" in active) payLink = payUrl(applicationId, "ADVANCE");
   } catch (e) {
     await audit(applicationId, actor, "payment.link_failed", { kind: "ADVANCE", error: e instanceof Error ? e.message : String(e) });
   }

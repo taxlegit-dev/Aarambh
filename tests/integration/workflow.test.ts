@@ -63,13 +63,13 @@ describe("full workflow", () => {
     expect(booking!.shortUrl).toContain("/dev/pay/");
     expect(await messages(app.id)).toContain("aarambh_booking_request");
 
-    // An expired link is replaced and re-sent automatically
+    // An expired link is replaced. No new message: the evergreen /pay/ link in WhatsApp keeps working.
     await db.update(paymentRequests).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(paymentRequests.id, booking!.id));
-    const re = await ensureActivePayment(app.id, "BOOKING", { notifyOnReissue: true });
+    const re = await ensureActivePayment(app.id, "BOOKING");
     expect(re && "request" in re && re.reissued).toBe(true);
     const all = await db.select().from(paymentRequests).where(eq(paymentRequests.applicationId, app.id));
     expect(all.find((p) => p.id === booking!.id)!.status).toBe("EXPIRED");
-    expect(await messages(app.id)).toContain("aarambh_payment_link");
+    expect(await messages(app.id)).not.toContain("aarambh_payment_link");
 
     // Paid through the Razorpay link → name stage, receipt, follow-ups stop. Second confirm is a no-op.
     const first = await confirmPayment({ applicationId: app.id, kind: "BOOKING", method: "RAZORPAY_LINK", actor: { type: "RAZORPAY" } });

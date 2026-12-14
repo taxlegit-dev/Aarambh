@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { Card, Logo } from "@/components/ui";
 import { devToolsEnabled } from "@/lib/env";
 import { formatINR } from "@/lib/money";
-import { confirmPayment, getPayment, PAYMENT_LABEL } from "@/services/payments";
+import { confirmPayment, getPayment, PAYMENT_LABEL, payUrl } from "@/services/payments";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +25,7 @@ export default async function DevPayPage({ params }: { params: Promise<{ id: str
       paymentRequestId: payment.id,
       razorpayPaymentId: `pay_TEST${Date.now()}`,
     });
-    redirect(`/app?paid=${payment.kind.toLowerCase()}`);
+    redirect(payUrl(payment.applicationId, payment.kind)); // shows "payment received" without needing a login
   }
 
   return (

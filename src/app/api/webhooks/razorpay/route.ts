@@ -1,60 +1,63 @@
 import { NextResponse } from "next/server";
-import { audit } from "@/services/audit";
-import { confirmPayment, findByRazorpayLink, getPayment } from "@/services/payments";
-import { verifyRazorpayWebhook } from "@/services/razorpay";
+import { sha256 } from "@/lib/crypto";
+import { syncPaymentLink } from "@/services/payments";
+import { toLinkState, verifyRazorpayWebhook, type LinkState } from "@/services/razorpay";
 import { claimEvent, finishEvent } from "@/services/webhooks";
 
-type LinkPaidEvent = {
-  event: string;
+export const dynamic = "force-dynamic";
+
+const MAX_BODY = 1_000_000;
+const HANDLED = new Set(["payment_link.paid", "payment_link.expired", "payment_link.cancelled"]);
+
+type RazorpayEvent = {
+  event?: string;
   payload?: {
-    payment_link?: { entity?: { id?: string; reference_id?: string; status?: string } };
-    payment?: { entity?: { id?: string; amount?: number; status?: string } };
+    payment_link?: { entity?: unknown };
+    payment?: { entity?: { id?: string; status?: string } };
   };
 };
 
-// Razorpay → "payment_link.paid": confirms the payment, moves the workflow on and updates Zoho.
+// Razorpay → payment link events. Every event is signature-checked, recorded once, and applied
+// through syncPaymentLink (amount and currency checked; confirming is idempotent).
+// Answers 200 for anything a retry can't fix, so Razorpay never disables the webhook;
+// 500 only for temporary failures, which Razorpay retries.
 export async function POST(req: Request) {
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return NextResponse.json({ error: "Too large" }, { status: 413 });
   const raw = await req.text();
+  if (raw.length > MAX_BODY) return NextResponse.json({ error: "Too large" }, { status: 413 });
   if (!verifyRazorpayWebhook(raw, req.headers.get("x-razorpay-signature"))) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
-  const body = JSON.parse(raw) as LinkPaidEvent;
-  if (body.event !== "payment_link.paid") return NextResponse.json({ ok: true, ignored: body.event });
 
-  const linkId = body.payload?.payment_link?.entity?.id;
-  const paymentId = body.payload?.payment?.entity?.id;
-  const eventId = req.headers.get("x-razorpay-event-id") ?? `${linkId}:${paymentId}`;
+  let body: RazorpayEvent;
+  try {
+    body = JSON.parse(raw) as RazorpayEvent;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  if (!body.event || !HANDLED.has(body.event)) return NextResponse.json({ ok: true, ignored: body.event ?? null });
+
+  const eventId = req.headers.get("x-razorpay-event-id") ?? `sha256:${sha256(raw)}`;
   const claim = await claimEvent("razorpay", eventId, body);
   if (!claim.fresh) return NextResponse.json({ ok: true, duplicate: true });
 
+  let state: LinkState;
   try {
-    const request =
-      (linkId ? await findByRazorpayLink(linkId) : null) ??
-      (body.payload?.payment_link?.entity?.reference_id ? await getPayment(body.payload.payment_link.entity.reference_id).catch(() => null) : null);
-    if (!request) {
-      await finishEvent(claim.id, "No matching payment request");
-      return NextResponse.json({ ok: true, unmatched: true });
-    }
-    const paidAmount = body.payload?.payment?.entity?.amount;
-    if (typeof paidAmount === "number" && paidAmount < request.amount) {
-      await audit(request.applicationId, { type: "RAZORPAY" }, "payment.amount_mismatch", { expected: request.amount, paid: paidAmount });
-      await finishEvent(claim.id, "Amount lower than requested");
-      return NextResponse.json({ ok: true, mismatch: true });
-    }
-    await confirmPayment({
-      applicationId: request.applicationId,
-      kind: request.kind,
-      method: "RAZORPAY_LINK",
-      actor: { type: "RAZORPAY" },
-      paymentRequestId: request.id,
-      razorpayPaymentId: paymentId,
-    });
-    await finishEvent(claim.id);
-    return NextResponse.json({ ok: true });
+    state = toLinkState(body.payload?.payment_link?.entity, body.payload?.payment?.entity);
+  } catch {
+    await finishEvent(claim.id, "Unreadable payment_link entity", false);
+    return NextResponse.json({ ok: true, unreadable: true });
+  }
+
+  try {
+    const { outcome } = await syncPaymentLink(state);
+    // "unmatched": a link from another app on the same Razorpay account. Not an error.
+    await finishEvent(claim.id, outcome === "unmatched" ? "No matching payment request" : outcome === "mismatch" ? "Amount or currency mismatch" : undefined, false);
+    return NextResponse.json({ ok: true, outcome });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    await finishEvent(claim.id, msg);
+    await finishEvent(claim.id, msg); // stays open: Razorpay's retry runs it again
     console.error("[razorpay webhook]", msg);
-    return NextResponse.json({ error: "Processing failed" }, { status: 500 }); // Razorpay will retry
+    return NextResponse.json({ error: "Processing failed" }, { status: 500 });
   }
 }

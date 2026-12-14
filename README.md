@@ -4,7 +4,7 @@ TaxLegit's company-registration portal. Clients pay, upload documents and track 
 
 **Flow:** deal created → ₹2,000 booking (WhatsApp link) → name application → name approved (login sent, portal locked) → 50% payment → portal unlocks → company details + documents (one upload button) → CS review → incorporation → balance fee.
 
-**Tech:** Next.js 15 · TypeScript · Tailwind 4 · PostgreSQL (Supabase) with Drizzle · AWS S3 · OpenAI (reads documents) · Razorpay · AiSensy WhatsApp · Zoho CRM (optional).
+**Tech:** Next.js 15 · TypeScript · Tailwind 4 · PostgreSQL (Supabase) with Drizzle · AWS S3 · OpenAI (reads documents) · Razorpay · SmartPing WhatsApp · Zoho CRM (optional).
 
 > ⚠️ Never copy files from the old `taxlegitmvp-main` project into this one. Its `init` and `tailwind.config.js` contain hidden malicious code. `npm run check:integrity` checks for this.
 
@@ -51,7 +51,7 @@ Open:
 - **Client portal:** http://localhost:3000
 - **CS dashboard:** http://localhost:3000/cs/login
 
-Try it: in the CS dashboard click **New application**. Without an AiSensy key, every WhatsApp message (with the client's login link) is printed in the terminal running `npm run dev`. Open that link to see the client side.
+Try it: in the CS dashboard click **New application**. Without a SmartPing key, every WhatsApp message (with the client's login link) is printed in the terminal running `npm run dev`. Open that link to see the client side.
 
 ---
 
@@ -61,12 +61,12 @@ Add these to `.env` when you have them. Without them the app still runs: WhatsAp
 
 | Service | Settings | Setup |
 |---|---|---|
-| **AWS S3** (documents) | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET` | Private bucket in `ap-south-1`. Add CORS: allow `POST` from your site URL. IAM user with `s3:PutObject` and `s3:GetObject` on that bucket only. |
+| **AWS S3** (documents) | `AWS_REGION`, `S3_BUCKET` (+ `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` unless the server has an IAM role) | Private bucket in `ap-south-1`. Add CORS: allow `POST` from your site URL. IAM user or role with `s3:PutObject` and `s3:GetObject` on that bucket only. Locally use MinIO instead, see [Local file storage](#local-file-storage-minio). |
 | **OpenAI** (reads PAN/Aadhaar/bills) | `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-4o-mini`) | One call per uploaded file. |
-| **Razorpay** | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Dashboard → Webhooks → URL `https://<your-site>/api/webhooks/razorpay`, event `payment_link.paid`. |
+| **Razorpay** | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Dashboard → Webhooks → URL `https://<your-site>/api/webhooks/razorpay`, events `payment_link.paid`, `payment_link.expired`, `payment_link.cancelled`. See [Payments](#payments-razorpay). |
 | **UPI QR** (optional) | `STATIC_UPI_QR_URL`, `STATIC_UPI_ID` | QR payments are confirmed by CS (“Record payment received”). |
-| **WhatsApp** (AiSensy) | `AISENSY_API_KEY` | Create the campaigns listed in [WhatsApp templates](#whatsapp-templates). |
-| **Reminders** | `CRON_SECRET` | Call `/api/cron/reminders` every 30 minutes (see [Deploy](#deploy)). |
+| **WhatsApp** (SmartPing) | `SMARTPING_AUTH_KEY`, `SMARTPING_LANG` | Get the templates listed in [WhatsApp templates](#whatsapp-templates) approved in SmartPing. |
+| **Reminders + payment check** | `CRON_SECRET` | Call `/api/cron/reminders` every 30 minutes (see [Deploy](#deploy)). It also confirms any payment whose webhook was missed. |
 | **Zoho CRM** (later) | `ZOHO_*` | See [Zoho](#zoho-crm-optional). Until connected, create applications in the CS dashboard. |
 
 Fees: booking is `BOOKING_AMOUNT` (₹2,000). The total comes from the application; 50% of the total unlocks the portal and the rest is the balance (₹15,000 → 2,000 + 7,500 + 5,500).
@@ -107,13 +107,64 @@ GitHub Actions runs the same checks on every push (`.github/workflows/ci.yml`).
 
 ---
 
+## Payments (Razorpay)
+
+Every WhatsApp message carries an **evergreen link** `APP_URL/pay/<signed token>`, never the raw Razorpay link. Opening it shows "already paid", or goes to the current Razorpay link, creating a new one if the old one expired. A WhatsApp link therefore never goes dead.
+
+A payment is confirmed by whichever of these arrives first, all through the same checks (amount, currency, signature) and the same safe, one-transaction confirm:
+
+1. **Webhook** `POST /api/webhooks/razorpay`: signature-checked, each event processed once.
+2. **Return page** `/pay/return`: Razorpay sends the client here after paying. The URL's signature is checked and the status is then read from Razorpay's API (a hand-made URL can't mark anything paid). No login needed.
+3. **Payment check** in the 30-minute cron job: asks Razorpay about open links, so a missed webhook is caught.
+
+| Situation | What happens |
+|---|---|
+| Invalid webhook signature | 401, nothing stored |
+| Same event delivered twice, or reported by webhook + return page + cron | Confirmed once; one receipt |
+| Crash while confirming | Nothing is half-saved; Razorpay's retry (or the cron) completes it |
+| Payment failed | Nothing changes; the client can retry on the same link |
+| Payment pending (UPI not finished) | Return page shows "Confirming" and refreshes; confirmed when Razorpay reports it paid |
+| Wrong amount or currency | Not confirmed; **Payment needs attention** banner for CS |
+| Link expired | Marked expired; the `/pay/` link makes a new one on the next tap |
+| Paid twice (old link, or after CS recorded a QR payment) | Not applied twice; **Payment needs attention** banner asks CS to refund from the Razorpay dashboard |
+
+### Testing payments end to end on your PC
+1. Start a tunnel so your phone and Razorpay can reach the app: `cloudflared tunnel --url http://localhost:3000`. Put the `https://….trycloudflare.com` address in `APP_URL` and restart `npm run dev`.
+2. Razorpay **test mode** → Webhooks → add `<tunnel>/api/webhooks/razorpay` with `RAZORPAY_WEBHOOK_SECRET` and the three events above. (Optional: the return page and the cron confirm payments even without it.)
+3. CS dashboard → **New application** with your own mobile number. The booking request arrives on WhatsApp.
+4. Tap the link and pay with test UPI `success@razorpay` (or `failure@razorpay` to see a failure). You land on "Payment received", the application moves to **Name application**, and the receipt arrives on WhatsApp.
+5. To run the payment check by hand: `curl -H "Authorization: Bearer <CRON_SECRET>" <APP_URL>/api/cron/reminders`.
+
+The tunnel address changes each time cloudflared starts: update `APP_URL` and the Razorpay webhook URL when it does.
+
+---
+
+## Local file storage (MinIO)
+
+MinIO is an S3-compatible store that runs on your PC, so documents never need AWS during development. The same code talks to AWS S3 in production; only settings change.
+
+```bash
+docker compose up -d        # starts MinIO (console: http://localhost:9001)
+npm run storage:init        # creates the private bucket, once
+```
+
+| Setting | Local (MinIO) | Production (AWS S3) |
+|---|---|---|
+| `S3_ENDPOINT` | `http://localhost:9000` | *(empty)* |
+| `S3_BUCKET` | `aarambh-docs` | your bucket |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | any values (they are also MinIO's login) | IAM user keys, or empty with an EC2 IAM role |
+
+MinIO Inc. no longer publishes free images, so `docker-compose.yml` uses the community-maintained build `pgsty/minio`, pinned to an exact digest. Uploads from a phone through the tunnel can't reach `localhost:9000`; test uploads on the PC's browser.
+
+---
+
 ## WhatsApp templates
 
-Create one AiSensy **API campaign** per row. The template placeholders `{{1}}`, `{{2}}`… must follow this order. Names can be changed with the `WA_*` settings.
+Create and get one WhatsApp template approved in SmartPing per row. The template placeholders `{{1}}`, `{{2}}`… must follow this order. Names can be changed with the `WA_*` settings; `SMARTPING_LANG` must match the language the templates were approved in.
 
 | Campaign | Placeholders in order |
 |---|---|
-| `aarambh_booking_request` | name, company, amount, pay link, portal link |
+| `aarambh_booking_request` | name, company, amount, pay link |
 | `aarambh_booking_followup` | name, amount, pay link |
 | `aarambh_booking_receipt` | name, amount, receipt link |
 | `aarambh_name_rejected` | name, reason, portal link |

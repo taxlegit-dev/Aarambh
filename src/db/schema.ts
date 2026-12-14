@@ -107,6 +107,8 @@ export const applications = pgTable(
     reminderCount: integer("reminder_count").notNull().default(0),
     paymentFollowups: integer("payment_followups").notNull().default(0),
     needsCall: boolean("needs_call").notNull().default(false),
+    // Set when a payment needs a person to look at it (paid twice, wrong amount). Cleared by CS.
+    paymentAlert: text("payment_alert"),
     docsPending: integer("docs_pending").notNull().default(0),
     docsCompletedAt: ts("docs_completed_at"),
     createdAt: createdAt(),
@@ -223,9 +225,16 @@ export const paymentRequests = pgTable(
     manualReference: text("manual_reference"),
     paidAt: ts("paid_at"),
     confirmedById: text("confirmed_by_id"),
+    checkedAt: ts("checked_at"), // last time the link's status was fetched from Razorpay
     createdAt: createdAt(),
   },
-  (t) => [index("payment_requests_app_kind_idx").on(t.applicationId, t.kind, t.status)],
+  (t) => [
+    index("payment_requests_app_kind_idx").on(t.applicationId, t.kind, t.status),
+    // At most one open link per payment, so two requests at once can't create two live links.
+    uniqueIndex("payment_requests_one_open_uq").on(t.applicationId, t.kind).where(sql`status = 'CREATED'`),
+    // A Razorpay payment is recorded against one request only.
+    uniqueIndex("payment_requests_rzp_payment_uq").on(t.razorpayPaymentId),
+  ],
 );
 
 export const accessLinks = pgTable("access_links", {

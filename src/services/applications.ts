@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { getDb } from "@/db";
+import { getDb, type DbOrTx } from "@/db";
 import {
   applications,
   clients,
@@ -132,15 +132,16 @@ export async function changeStage(
   to: Stage,
   actor: Actor,
   extra: Omit<PgUpdateSetSource<typeof applications>, "stage"> = {},
+  exec: DbOrTx = getDb(),
 ): Promise<Application> {
   assertTransition(from, to);
-  const [row] = await getDb()
+  const [row] = await exec
     .update(applications)
     .set({ ...extra, stage: to })
     .where(and(eq(applications.id, applicationId), eq(applications.stage, from)))
     .returning();
   if (!row) {
-    const [current] = await getDb().select({ stage: applications.stage }).from(applications).where(eq(applications.id, applicationId));
+    const [current] = await exec.select({ stage: applications.stage }).from(applications).where(eq(applications.id, applicationId));
     if (!current) throw notFound("Application not found");
     throw new AppError(
       current.stage === to ? "This step is already done. Please refresh." : `This action isn't available while the application is at "${STAGE_LABEL[current.stage]}".`,
@@ -148,7 +149,7 @@ export async function changeStage(
       "WRONG_STAGE",
     );
   }
-  await audit(applicationId, actor, "stage.changed", { from, to });
+  await audit(applicationId, actor, "stage.changed", { from, to }, exec);
   return row;
 }
 

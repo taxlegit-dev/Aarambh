@@ -4,6 +4,9 @@ import postgres from "postgres";
 import * as schema from "./schema";
 
 export type Db = PostgresJsDatabase<typeof schema>;
+/** A transaction handle; functions that take `exec` run inside the caller's transaction. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type DbOrTx = Db | Tx;
 
 const globalForDb = globalThis as unknown as { __aarambhDb?: Db };
 

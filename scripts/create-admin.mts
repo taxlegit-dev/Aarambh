@@ -1,6 +1,7 @@
 // Creates (or resets) an admin login for the CS dashboard.
 // Usage: npm run create-admin -- --email you@taxlegit.com --name "Your Name"
 // The password is read from the SEED_ADMIN_PASSWORD env var, or a strong one is generated and printed once.
+import "./load-env.mts";
 import { randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import postgres from "postgres";

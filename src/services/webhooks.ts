@@ -26,3 +26,14 @@ export async function finishEvent(id: string, error?: string, retryable = true) 
     .set({ processedAt: error && retryable ? null : new Date(), error: error ?? null })
     .where(eq(webhookEvents.id, id));
 }
+
+/**
+ * Keeps a webhook we refused because its body was wrong (missing field, bad number…), so the
+ * problem shows in Settings → Recent webhook problems instead of only in the sender's log.
+ */
+export async function recordRejectedEvent(source: string, payload: unknown, error: string) {
+  await getDb()
+    .insert(webhookEvents)
+    .values({ source, externalId: `rejected:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`, payload: (payload ?? {}) as object, processedAt: new Date(), error: error.slice(0, 500) })
+    .catch(() => undefined);
+}

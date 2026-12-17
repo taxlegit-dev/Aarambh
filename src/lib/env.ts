@@ -33,6 +33,8 @@ const schema = z.object({
   SMARTPING_AUTH_KEY: z.string().optional(),
   // Language code the templates were approved in (SmartPing lang_code), e.g. "en" or "en_US"
   SMARTPING_LANG: z.string().default("en"),
+  // Secret in the delivery-report callback URL (?secret=…) or X-Webhook-Secret header
+  SMARTPING_WEBHOOK_SECRET: z.string().min(16, "SMARTPING_WEBHOOK_SECRET must be at least 16 characters").optional(),
 
   ZOHO_WEBHOOK_SECRET: z.string().optional(),
   ZOHO_ACCOUNTS_URL: z.string().default("https://accounts.zoho.in"),

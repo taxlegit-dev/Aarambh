@@ -12,6 +12,7 @@ import {
   outsideQuietHours,
 } from "@/domain/reminders";
 import { createAccessLink } from "@/lib/auth";
+import { AppError } from "@/lib/errors";
 import { formatINR } from "@/lib/money";
 import { audit, SYSTEM } from "./audit";
 import { getApplicationWithClient, recountPending } from "./applications";
@@ -75,6 +76,16 @@ export async function runReminders(now = new Date()): Promise<ReminderRunSummary
 
 type Outcome = "sent" | "escalated" | "stopped";
 
+/** The client replied STOP on WhatsApp: no automatic messages; CS calls instead. */
+async function optedOut(app: Application, now: Date): Promise<Outcome> {
+  await getDb()
+    .update(applications)
+    .set({ reminderStatus: "PAUSED", needsCall: true, nextReminderAt: null })
+    .where(eq(applications.id, app.id));
+  await audit(app.id, SYSTEM, "reminder.skipped_opted_out", { at: now.toISOString() });
+  return "stopped";
+}
+
 async function escalate(app: Application, now: Date, why: string): Promise<Outcome> {
   await getDb()
     .update(applications)
@@ -87,6 +98,7 @@ async function escalate(app: Application, now: Date, why: string): Promise<Outco
 async function bookingFollowup(app: Application, now: Date): Promise<Outcome> {
   if (app.paymentFollowups >= MAX_BOOKING_FOLLOWUPS) return escalate(app, now, "booking_unpaid_after_followups");
   const { client } = await getApplicationWithClient(app.id);
+  if (client.whatsappOptOutAt) return optedOut(app, now);
   const active = await ensureActivePayment(app.id, "BOOKING");
   if ("paid" in active) {
     await getDb().update(applications).set({ reminderStatus: "STOPPED", nextReminderAt: null }).where(eq(applications.id, app.id));
@@ -126,6 +138,7 @@ async function documentReminder(app: Application, now: Date): Promise<Outcome> {
     db.select().from(documentItems).where(eq(documentItems.applicationId, app.id)),
     db.select().from(persons).where(eq(persons.applicationId, app.id)),
   ]);
+  if (client.whatsappOptOutAt) return optedOut(app, now);
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
   const missing = items
     .filter((i) => isPendingStatus(i.status))
@@ -167,10 +180,11 @@ export async function setReminderState(applicationId: string, action: "PAUSE" | 
 }
 
 export async function sendReminderNow(applicationId: string, staffId: string) {
-  const { app } = await getApplicationWithClient(applicationId);
+  const { app, client } = await getApplicationWithClient(applicationId);
   if (app.stage !== "BOOKING_PENDING" && app.stage !== "ONBOARDING") {
-    throw new Error("Reminders are only sent while the booking payment or documents are pending.");
+    throw new AppError("Reminders are only sent while the booking payment or documents are pending.", 409, "WRONG_STAGE");
   }
+  if (client.whatsappOptOutAt) throw new AppError("The client replied STOP on WhatsApp, so no reminders are sent. Please call them.", 409, "OPTED_OUT");
   // A manual send never escalates: cap the counters so one more message always goes out.
   const r =
     app.stage === "BOOKING_PENDING"

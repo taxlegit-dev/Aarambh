@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { LayoutList, LogOut, PlusCircle, Users } from "lucide-react";
+import { LayoutList, LogOut, PlusCircle, Settings, Users } from "lucide-react";
 import { requireStaffPage } from "@/lib/auth";
 import { staffLogoutAction } from "../actions";
 
@@ -8,7 +8,12 @@ export default async function CsLayout({ children }: { children: React.ReactNode
   const nav = [
     { href: "/cs", label: "Queue", icon: LayoutList },
     { href: "/cs/new", label: "New application", icon: PlusCircle },
-    ...(staff.role === "ADMIN" ? [{ href: "/cs/staff", label: "Team", icon: Users }] : []),
+    ...(staff.role === "ADMIN"
+      ? [
+          { href: "/cs/staff", label: "Team", icon: Users },
+          { href: "/cs/settings", label: "Settings", icon: Settings },
+        ]
+      : []),
   ];
   return (
     <div className="flex min-h-dvh flex-wrap">

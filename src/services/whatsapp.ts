@@ -27,12 +27,12 @@ export const TEMPLATES = {
 
 export type TemplateKey = keyof typeof TEMPLATES;
 
-function templateName(key: TemplateKey): string {
+export function templateName(key: TemplateKey): string {
   const t = TEMPLATES[key];
   return process.env[t.envVar] || t.fallback;
 }
 
-export type SendResult = { status: "SENT" | "SKIPPED" | "FAILED"; error?: string };
+export type SendResult = { status: "SENT" | "SKIPPED" | "FAILED"; error?: string; providerMessageId?: string };
 
 /**
  * Sends a WhatsApp template through SmartPing and logs it. Never throws: a failed
@@ -63,7 +63,15 @@ export async function sendWhatsApp(opts: {
 
   await getDb()
     .insert(messageLogs)
-    .values({ applicationId: applicationId ?? null, template: name, phone, params: redact(template, params), status: result.status, error: result.error ?? null });
+    .values({
+      applicationId: applicationId ?? null,
+      template: name,
+      phone,
+      params: redact(template, params),
+      status: result.status,
+      error: result.error ?? null,
+      providerMessageId: result.providerMessageId ?? null,
+    });
   return result;
 }
 
@@ -98,7 +106,7 @@ async function post(template: string, phone: string, params: string[]): Promise<
         cache: "no-store",
         signal: AbortSignal.timeout(10_000),
       });
-      if (res.ok) return { status: "SENT" };
+      if (res.ok) return { status: "SENT", providerMessageId: messageIdFrom(await res.text()) };
       lastError = `SmartPing HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`;
       if (res.status < 500) break; // a 4xx won't succeed on retry
     } catch (e) {
@@ -107,4 +115,22 @@ async function post(template: string, phone: string, params: string[]): Promise<
     await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
   }
   return { status: "FAILED", error: lastError };
+}
+
+/**
+ * The message id in SmartPing's answer, so delivery reports can be matched to the message.
+ * The exact shape isn't documented for every account, so the usual places are tried.
+ */
+export function messageIdFrom(text: string): string | undefined {
+  let b: unknown;
+  try {
+    b = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const o = (b ?? {}) as Record<string, unknown>;
+  const data = (o.data ?? {}) as Record<string, unknown>;
+  const messages = (Array.isArray(o.messages) ? o.messages : Array.isArray(data.messages) ? data.messages : []) as Record<string, unknown>[];
+  const id = messages[0]?.id ?? o.message_id ?? o.messageId ?? o.msg_id ?? data.message_id ?? data.messageId ?? data.id ?? o.id ?? o.request_id;
+  return typeof id === "string" || typeof id === "number" ? String(id).slice(0, 200) : undefined;
 }

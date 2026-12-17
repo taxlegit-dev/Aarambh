@@ -65,9 +65,9 @@ Add these to `.env` when you have them. Without them the app still runs: WhatsAp
 | **OpenAI** (reads PAN/Aadhaar/bills) | `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-4o-mini`) | One call per uploaded file. |
 | **Razorpay** | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Dashboard → Webhooks → URL `https://<your-site>/api/webhooks/razorpay`, events `payment_link.paid`, `payment_link.expired`, `payment_link.cancelled`. See [Payments](#payments-razorpay). |
 | **UPI QR** (optional) | `STATIC_UPI_QR_URL`, `STATIC_UPI_ID` | QR payments are confirmed by CS (“Record payment received”). |
-| **WhatsApp** (SmartPing) | `SMARTPING_AUTH_KEY`, `SMARTPING_LANG` | Get the templates listed in [WhatsApp templates](#whatsapp-templates) approved in SmartPing. |
+| **WhatsApp** (SmartPing) | `SMARTPING_AUTH_KEY`, `SMARTPING_LANG`, `SMARTPING_WEBHOOK_SECRET` | Get the templates listed in [WhatsApp templates](#whatsapp-templates) approved in SmartPing, and set the delivery-report callback URL. |
 | **Reminders + payment check** | `CRON_SECRET` | Call `/api/cron/reminders` every 30 minutes (see [Deploy](#deploy)). It also confirms any payment whose webhook was missed. |
-| **Zoho CRM** (later) | `ZOHO_*` | See [Zoho](#zoho-crm-optional). Until connected, create applications in the CS dashboard. |
+| **Zoho CRM** | `ZOHO_*` | See [Zoho CRM](#zoho-crm). Until connected, create applications in the CS dashboard. |
 
 Fees: booking is `BOOKING_AMOUNT` (₹2,000). The total comes from the application; 50% of the total unlocks the portal and the rest is the balance (₹15,000 → 2,000 + 7,500 + 5,500).
 
@@ -94,7 +94,7 @@ Then:
    ```
    */30 * * * * curl -fsS -H "Authorization: Bearer <CRON_SECRET>" https://<your-site>/api/cron/reminders > /dev/null
    ```
-4. Health check: `GET /api/health`.
+4. Health check: `GET /api/health`. Settings in the CS dashboard shows when the cron job last ran and warns if it stops.
 
 ---
 
@@ -180,14 +180,46 @@ Create and get one WhatsApp template approved in SmartPing per row. The template
 
 Meta must approve each template; that takes a few days, so submit them early.
 
+### Delivery reports and STOP replies
+Set `SMARTPING_WEBHOOK_SECRET` (16+ characters) and, in SmartPing, the callback/webhook URL to
+`<APP_URL>/api/webhooks/whatsapp?secret=<SMARTPING_WEBHOOK_SECRET>`.
+- Each message's status (sent → delivered → read, or failed with the reason) shows in the application's activity and in Settings → Recent WhatsApp messages.
+- A client who replies **STOP** gets no more automatic reminders and the application is flagged "please call"; **START** opts them back in. Any other reply appears in the application's activity.
+- Every callback body is stored, so if SmartPing's format differs from what the portal reads, the payload is visible in Settings → Recent webhook problems ("No delivery report or reply recognised").
+- **Settings → Send test message** sends the login-link template to any number to check the connection.
+
 ---
 
-## Zoho CRM (optional)
+## Zoho CRM
 
-- **Deal created:** workflow webhook `POST /api/integrations/zoho/deal-created`, header `X-Webhook-Secret: <ZOHO_WEBHOOK_SECRET>`, body
-  `{"dealId","clientName","phone","email","companyType","state","proposedNames","totalFee","directorsCount"}`
-- **QR/bank payment marked paid by sales:** `POST /api/integrations/zoho/payment-confirmed` with `{"dealId","kind":"BOOKING|ADVANCE|FINAL","reference"}`
-- **Back to Zoho:** Razorpay-link payments mark the deal field as `Paid`. Needs `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN` and the field names in `ZOHO_FIELD_*`.
+Everything below can be checked from **CS dashboard → Settings** (admin only): which settings are set, when Zoho last called, updates waiting or refused, and a **Test Zoho connection** button that signs in, checks that every `ZOHO_FIELD_*` exists on Deals and (optionally) reads one deal.
+
+### 1. Fields on the Deals module
+Create these (API names can differ; put yours in the `ZOHO_FIELD_*` settings):
+
+| Setting | Default API name | Type | Written by the portal |
+|---|---|---|---|
+| `ZOHO_FIELD_STAGE` | `Aarambh_Stage` | Single line | The stage label on every change (e.g. "50% payment pending (locked)") |
+| `ZOHO_FIELD_BOOKING` / `_ADVANCE` / `_FINAL` | `Booking_Payment`, `Advance_Payment`, `Final_Payment` | Single line or picklist with `Paid` | `Paid` when the payment is confirmed (Razorpay or CS), not when Zoho itself reported it |
+| `ZOHO_FIELD_DOCS_PENDING` | `Docs_Pending` | Number | Documents still missing |
+
+### 2. Write-back (portal → Zoho)
+1. [api-console.zoho.in](https://api-console.zoho.in) → **Self Client** → copy the client id and secret into `ZOHO_CLIENT_ID` / `ZOHO_CLIENT_SECRET`.
+2. Generate a code with scope `ZohoCRM.modules.deals.ALL,ZohoCRM.settings.fields.READ` and exchange it once for a refresh token:
+   `curl -X POST "https://accounts.zoho.in/oauth/v2/token?grant_type=authorization_code&client_id=…&client_secret=…&code=…"` → put `refresh_token` in `ZOHO_REFRESH_TOKEN`.
+3. Accounts outside India: change `ZOHO_ACCOUNTS_URL` / `ZOHO_API_URL` (`.com`, `.eu`…).
+
+Updates are saved in the `crm_outbox` table with the change they describe and sent straight away. If Zoho is down or refuses a field, the 30-minute cron retries with back-off (up to 10 times); Settings shows what Zoho refused and has **Retry Zoho updates now**.
+
+### 3. Webhooks (Zoho → portal)
+Workflow rules → **Webhook**, method POST. The secret goes in a header `X-Webhook-Secret: <ZOHO_WEBHOOK_SECRET>`, or, if your Zoho edition can't set headers, in the URL: `…?secret=<ZOHO_WEBHOOK_SECRET>`. The body may be raw JSON, form data or URL parameters; numbers like `15,000.00` and phones like `+91 98765-43210` are fine.
+
+| Rule | URL | Fields |
+|---|---|---|
+| Deal created (or stage "Won"/"Onboarding") | `/api/integrations/zoho/deal-created` | `dealId`, `clientName`, `phone`, `email`, `companyType`, `state`, `proposedNames` (separated by `;` or `,`), `totalFee` (rupees), `directorsCount` |
+| Payment field set to Paid by sales (QR / bank) | `/api/integrations/zoho/payment-confirmed` | `dealId`, `kind` (`BOOKING`, `ADVANCE`/`50%`, `FINAL`/`Balance`), `reference` (UTR) |
+
+A webhook with a missing or wrong field gets a 400 with the reason, and the body is kept under Settings → **Recent webhook problems**. The same deal sent twice creates one application.
 
 ---
 

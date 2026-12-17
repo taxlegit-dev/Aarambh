@@ -1,5 +1,6 @@
 // Applies database migrations (src/db/migrations). Usage: npm run db:migrate
 // Uses DIRECT_URL (Supabase direct connection, port 5432) when set, else DATABASE_URL.
+import "./load-env.mts";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";

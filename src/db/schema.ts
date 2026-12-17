@@ -70,6 +70,8 @@ export const clients = pgTable("clients", {
   passwordHash: text("password_hash"),
   failedLogins: integer("failed_logins").notNull().default(0),
   lockedUntil: ts("locked_until"),
+  // Set when the client replied STOP on WhatsApp: automatic reminders stop and CS is asked to call.
+  whatsappOptOutAt: ts("whatsapp_opt_out_at"),
   createdAt: createdAt(),
 });
 
@@ -258,9 +260,32 @@ export const messageLogs = pgTable(
     params: text("params").array().notNull().default(sql`'{}'::text[]`),
     status: text("status").notNull(), // SENT | SKIPPED | FAILED
     error: text("error"),
+    providerMessageId: text("provider_message_id"), // id returned by SmartPing, matched by delivery reports
+    deliveryStatus: text("delivery_status"), // sent | delivered | read | failed (from delivery reports)
+    deliveryUpdatedAt: ts("delivery_updated_at"),
     createdAt: createdAt(),
   },
-  (t) => [index("message_logs_app_idx").on(t.applicationId, t.createdAt)],
+  (t) => [index("message_logs_app_idx").on(t.applicationId, t.createdAt), index("message_logs_provider_idx").on(t.providerMessageId)],
+);
+
+// Updates waiting to be written to the Zoho deal. Written in the same transaction as the change
+// they describe, sent straight after, and retried by the cron job until Zoho accepts them.
+export const crmOutbox = pgTable(
+  "crm_outbox",
+  {
+    id: id(),
+    applicationId: text("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    dealId: text("deal_id").notNull(),
+    fields: jsonb("fields").$type<Record<string, string | number>>().notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+    lastError: text("last_error"),
+    doneAt: ts("done_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("crm_outbox_due_idx").on(t.doneAt, t.nextAttemptAt)],
 );
 
 export const webhookEvents = pgTable(
@@ -298,6 +323,8 @@ export type DocumentItem = typeof documentItems.$inferSelect;
 export type DocumentFile = typeof documentFiles.$inferSelect;
 export type PaymentRequest = typeof paymentRequests.$inferSelect;
 export type UploadInbox = typeof uploadInbox.$inferSelect;
+export type CrmOutbox = typeof crmOutbox.$inferSelect;
+export type MessageLog = typeof messageLogs.$inferSelect;
 export type StaffUser = typeof staffUsers.$inferSelect;
 export type Stage = (typeof stage.enumValues)[number];
 export type DocType = (typeof docType.enumValues)[number];

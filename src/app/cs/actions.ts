@@ -8,7 +8,9 @@ import { getDb } from "@/db";
 import { applications, staffUsers } from "@/db/schema";
 import { actionError, type ActionState } from "@/lib/action";
 import { createAccessLink, endStaffSession, hashPassword, requireStaffPage, type StaffSession } from "@/lib/auth";
+import { env } from "@/lib/env";
 import { AppError } from "@/lib/errors";
+import { normalizeIndianMobile } from "@/lib/phone";
 import { changeStage, createApplicationRecord, createApplicationSchema, getApplicationWithClient } from "@/services/applications";
 import { audit } from "@/services/audit";
 import { reviewDocument } from "@/services/documents";
@@ -16,6 +18,7 @@ import { approveName, markNameApplied, rejectName } from "@/services/names";
 import { clearPaymentAlert, confirmPayment, requestFinalPayment, resendPaymentLink, sendBookingRequest } from "@/services/payments";
 import { sendReminderNow, setReminderState } from "@/services/reminders";
 import { sendWhatsApp } from "@/services/whatsapp";
+import { retryZohoOutbox, testZohoConnection } from "@/services/zoho";
 
 type Fn = (staff: StaffSession, form: FormData) => Promise<string | void>;
 
@@ -230,3 +233,45 @@ export async function staffLogoutAction() {
   await endStaffSession();
   redirect("/cs/login");
 }
+
+// ---------------- Settings (ADMIN) ----------------
+
+export const testZohoAction = async (_p: ActionState, f: FormData) =>
+  run(
+    f,
+    async () => {
+      const dealId = String(f.get("dealId") ?? "").trim() || undefined;
+      const r = await testZohoConnection(dealId);
+      const text = r.lines.map((l) => `${l.ok ? "✓" : "✗"} ${l.text}`).join("\n");
+      if (!r.ok) throw new AppError(text, 400, "ZOHO_CHECK_FAILED");
+      revalidatePath("/cs/settings");
+      return text;
+    },
+    { admin: true },
+  );
+
+export const retryZohoAction = async (_p: ActionState, f: FormData) =>
+  run(
+    f,
+    async () => {
+      const r = await retryZohoOutbox();
+      revalidatePath("/cs/settings");
+      return r.deals ? `Sent to Zoho: ${r.sent} update(s) for ${r.deals} deal(s); failed: ${r.failed}.` : "Nothing waiting for Zoho.";
+    },
+    { admin: true },
+  );
+
+export const testWhatsAppAction = async (_p: ActionState, f: FormData) =>
+  run(
+    f,
+    async (s) => {
+      const phone = normalizeIndianMobile(String(f.get("phone") ?? ""));
+      if (!phone) throw new AppError("Enter a valid 10-digit Indian mobile number.", 400, "INVALID");
+      const r = await sendWhatsApp({ template: "loginLink", phone, userName: s.name, params: [s.name, `${env().APP_URL}/login`] });
+      revalidatePath("/cs/settings");
+      if (r.status === "FAILED") throw new AppError(`Not sent: ${r.error}`, 502, "WHATSAPP_FAILED");
+      if (r.status === "SKIPPED") throw new AppError(`Skipped: ${r.error}`, 400, "WHATSAPP_SKIPPED");
+      return `Accepted by SmartPing${r.providerMessageId ? ` (message id ${r.providerMessageId})` : ""}. Check the phone; the delivery report updates the table below.`;
+    },
+    { admin: true },
+  );

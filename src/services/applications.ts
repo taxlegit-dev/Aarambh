@@ -23,6 +23,7 @@ import { createRef } from "@/lib/ids";
 import { rupeesToPaise } from "@/lib/money";
 import { normalizeIndianMobile } from "@/lib/phone";
 import { audit, type Actor } from "./audit";
+import { flushZohoOutbox, queueZohoUpdate, zohoFields } from "./zoho";
 
 export const createApplicationSchema = z.object({
   clientName: z.string().trim().min(2, "Enter the client's name").max(120),
@@ -122,6 +123,8 @@ export async function createApplicationRecord(input: CreateApplicationInput, act
     totalFee: app.totalFee,
     directors: app.directorsCount,
   });
+  // Tells the deal that the portal picked it up.
+  if (await queueZohoUpdate(app.id, app.zohoDealId, { [zohoFields().stage]: STAGE_LABEL[app.stage] })) await flushZohoOutbox({ applicationId: app.id });
   return app;
 }
 
@@ -150,6 +153,9 @@ export async function changeStage(
     );
   }
   await audit(applicationId, actor, "stage.changed", { from, to }, exec);
+  const queued = await queueZohoUpdate(applicationId, row.zohoDealId, { [zohoFields().stage]: STAGE_LABEL[to] }, exec);
+  // Inside a transaction the caller sends it after the commit; otherwise send it now.
+  if (queued && exec === getDb()) await flushZohoOutbox({ applicationId });
   return row;
 }
 
@@ -211,7 +217,11 @@ export async function recountPending(applicationId: string): Promise<number> {
   const db = getDb();
   const items = await db.select({ status: documentItems.status }).from(documentItems).where(eq(documentItems.applicationId, applicationId));
   const pending = items.filter((i) => isPendingStatus(i.status)).length;
+  const [before] = await db.select({ docsPending: applications.docsPending, zohoDealId: applications.zohoDealId }).from(applications).where(eq(applications.id, applicationId));
   await db.update(applications).set({ docsPending: pending }).where(eq(applications.id, applicationId));
+  if (before && before.docsPending !== pending && (await queueZohoUpdate(applicationId, before.zohoDealId, { [zohoFields().docsPending]: pending }))) {
+    await flushZohoOutbox({ applicationId });
+  }
   return pending;
 }
 

@@ -60,7 +60,12 @@ export default async function ApplicationPage({ params, searchParams }: { params
 
   const timeline = [
     ...events.map((e) => ({ at: e.createdAt, text: e.action.replace(/[._]/g, " "), who: e.actorType.toLowerCase(), data: e.data })),
-    ...msgs.map((m) => ({ at: m.createdAt, text: `WhatsApp ${m.template} → ${m.status.toLowerCase()}${m.error ? ` (${m.error})` : ""}`, who: "whatsapp", data: null })),
+    ...msgs.map((m) => ({
+      at: m.createdAt,
+      text: `WhatsApp ${m.template} → ${m.deliveryStatus ?? m.status.toLowerCase()}${m.error ? ` (${m.error})` : ""}`,
+      who: "whatsapp",
+      data: null,
+    })),
   ].sort((a, b2) => b2.at.getTime() - a.at.getTime());
 
   return (
@@ -102,7 +107,11 @@ export default async function ApplicationPage({ params, searchParams }: { params
 
       {app.needsCall && !app.paymentAlert && (
         <Banner tone="danger" role="alert" icon={<PhoneCall size={20} className="text-danger" />} title="Please call the client">
-          {app.stage === "BOOKING_PENDING" ? "3 booking reminders sent without payment." : "4 document reminders sent and documents are still pending."}
+          {client.whatsappOptOutAt
+            ? `The client replied STOP on WhatsApp (${client.whatsappOptOutAt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}), so automatic reminders are off. Please call them.`
+            : app.stage === "BOOKING_PENDING"
+              ? "3 booking reminders sent without payment."
+              : "4 document reminders sent and documents are still pending."}
           <ActionForm action={callDoneAction} hidden={hid} submit="Log call" variant="secondary" className="mt-2 max-w-md">
             <Input name="note" placeholder="What did the client say?" aria-label="Call note" required />
           </ActionForm>

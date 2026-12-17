@@ -1,6 +1,6 @@
 # Aarambh Onboarding — Implementation Plan
 
-**Status:** For review. No code is written, nothing is installed, and the existing website is not changed.
+**Status:** Built and in testing. Sections 0–11 are the original plan, kept as written. Section 12 records the decisions and the first build; **section 13 is the current state** (what changed since, and what is still open).
 **Scope:** A new, separate website that runs the approved workflow. Part A covers sales and payment checkpoints. Part B starts once the portal unlocks and covers documents, reminders and the CS team. It must look like the existing Aarambh website.
 **References:** the existing code in `C:\dev\aarambh\taxlegitmvp-main` and the approved design canvas, *Aarambh Revamp — Onboarding Workflow & UI*.
 
@@ -398,10 +398,10 @@ Sizes are relative (S, M, L). Calendar dates are best agreed after the questions
 | Q1 | Use the website's brand colour | `#4936A9`, Poppins, the old site's gray scale and radii (`src/app/globals.css`) |
 | Q2 | New database on Supabase for now, AWS later | Supabase Postgres via `DATABASE_URL` (pooler) + `DIRECT_URL`; moving to RDS needs no code changes |
 | Q3 | Test on a new URL first, same domain later; existing data handled separately | Standalone app; no data import |
-| Q4 | Razorpay webhook on | `payment_link.paid` confirms automatically, moves the workflow on **and updates Zoho**. QR/bank payments are recorded by hand (CS dashboard or Zoho webhook) and not pushed to Zoho |
+| Q4 | Razorpay webhook on | `payment_link.paid` confirms automatically, moves the workflow on **and updates Zoho**. QR/bank payments are recorded by hand (CS dashboard or Zoho webhook). *Updated in §13: also the return page and the cron check confirm payments; CS-recorded payments are written to Zoho too.* |
 | Q5 | Total fee from CRM; ₹2,000 booking; 50% of **total** next; the rest last (₹15,000 → 2,000 + 7,500 + 5,500) | `src/domain/fees.ts`, tested |
 | Q6 | Decide later | Built in: one ChatGPT vision call per file detects the type; the client confirms or changes it |
-| Q7 | Expired links reissue automatically and re-send on WhatsApp when the client opens the page | `ensureActivePayment()` |
+| Q7 | Expired links reissue automatically and re-send on WhatsApp when the client opens the page | `ensureActivePayment()`. *Changed in §13: WhatsApp carries a link that never expires, so nothing needs re-sending.* |
 | Q8 | One login and password per application | The applicant uploads documents for every director; documents are grouped per director |
 | Q9 | Name rejected: CS marks it → client WhatsApp → client suggests names → CS dashboard → re-apply | `src/services/names.ts` + client form + CS actions |
 | Q10 | Send a receipt of the ₹2,000 | WhatsApp with a signed, printable receipt link (also for later payments) |
@@ -421,3 +421,45 @@ Sizes are relative (S, M, L). Calendar dates are best agreed after the questions
 - **Poppins served from npm** (`@fontsource/poppins`) instead of Google Fonts at build time, so builds don't depend on an outside font server.
 
 **Validation done:** 20 automated tests (rules, plus the full workflow on a real Postgres engine), strict typecheck, production build, integrity check, and an HTTP smoke test of every page and API against a running build. `npm audit`: no high or critical issues.
+
+---
+
+## 13. Current state (14 Dec 2026)
+
+### 13.1 Built since section 12
+| Area | What | Where |
+|---|---|---|
+| WhatsApp provider | **SmartPing (RML Connect)** replaces AiSensy. Approved templates; `SMARTPING_AUTH_KEY`, `SMARTPING_LANG` | `src/services/whatsapp.ts` |
+| Payment links (changes Q7) | WhatsApp carries a signed link `APP_URL/pay/<token>` that never goes dead: "already paid", or a redirect to the current Razorpay link, making a new one if it expired. The automatic "new link" WhatsApp was dropped because the old message keeps working | `src/app/pay/[token]`, `payUrl()` |
+| Payment confirmation (extends Q4) | Webhook (`paid`, `expired`, `cancelled`), the Razorpay return page `/pay/return` (signature checked, status read from Razorpay) and the 30-minute cron check all go through one function; confirming is one database transaction, safe to repeat | `syncPaymentLink()`, `confirmPayment()` |
+| Payment problems | Paid twice or wrong amount → "Payment needs attention" banner for CS; never applied twice | `applications.payment_alert` |
+| File storage | MinIO locally (docker compose), AWS S3 in production, settings only; IAM role supported | `src/services/s3.ts`, `docker-compose.yml` |
+| Zoho write-back (P6) | Every stage change, every confirmed payment (Razorpay **and** CS-recorded; not ones Zoho itself reported) and the documents-pending count are written to the deal. Updates go through an **outbox** saved with the change, sent at once, retried by the cron with back-off, newest value wins | `src/services/zoho.ts`, table `crm_outbox` |
+| Zoho webhooks | Accept JSON, form data or URL parameters; secret in a header or `?secret=`; Zoho-style numbers and phones; bad bodies get a readable 400 and are kept for Settings | `src/app/api/integrations/zoho/*` |
+| WhatsApp delivery reports and STOP (P4) | `POST /api/webhooks/whatsapp`: sent/delivered/read/failed per message; STOP pauses automatic reminders and flags "please call"; START opts back in; other replies appear in the application's activity | `src/services/whatsapp-inbound.ts`, `src/domain/whatsapp-events.ts` |
+| CS settings (S4) | Admin page: health of Zoho, WhatsApp, Razorpay, storage, OpenAI and the cron job (last run); Zoho fields check, test WhatsApp message, retry Zoho updates; template list; reminder cadence; recent messages; recent webhook problems | `/cs/settings` |
+| Monitoring (part of §9) | Each cron run is recorded; Settings warns when it hasn't run for 75 minutes | `audit_logs` action `cron.run` |
+| Scripts | `db:migrate`, `create-admin` and `storage:init` read `.env` themselves | `scripts/load-env.mts` |
+| Tests | 54 automated tests: rules, full workflow, payments (webhook, return page, reconciliation, double payment, concurrency), Zoho outbox and webhooks, WhatsApp reports and STOP | `tests/` |
+
+Database migrations added: `0001_payment_safety`, `0002_crm_outbox_whatsapp_status`.
+
+### 13.2 Still open
+| Item | Why it isn't done | Owner |
+|---|---|---|
+| Section 0 security actions (rotate secrets, clean the old repo) | Outside this codebase | Dev lead |
+| Q15 retention period and disclaimer | Decision pending | Business |
+| SmartPing callback format | Built to read Meta's format and common flat formats. Confirm with one real callback: if Settings shows "No delivery report or reply recognised", the stored body shows the real shape | Dev, during the first live test |
+| Staging environment, deploy step in CI, alerting (e-mail/Slack when the cron or webhooks fail) | Needs the hosting decision (EC2/Docker) and accounts | Dev + ops |
+| Playwright end-to-end tests, Lighthouse, upload load test (§8) | Need a running staging site with test accounts | Dev, after staging |
+| Editing reminder cadence and template names from the dashboard | Shown read-only in Settings; changed in code / `.env`. Only worth building if it changes often | Optional |
+| Zoho "name approved / rejected" webhooks | Not needed: per Q9 CS handles names in the dashboard, and the stage is written back to Zoho | — |
+
+### 13.3 Connecting Zoho: order of steps
+1. Run `npm run db:migrate` (applies 0001 and 0002).
+2. Create the Deals fields (README → Zoho CRM → 1) and the Self Client refresh token (→ 2). Fill `ZOHO_*` in `.env`, restart.
+3. CS dashboard → Settings → **Test Zoho connection** with a real deal id: every line should be ✓.
+4. Add the two workflow webhooks (README → Zoho CRM → 3) with `ZOHO_WEBHOOK_SECRET`.
+5. Create a test deal with your own mobile number. Expected: the application appears in the queue, the booking WhatsApp arrives, and the deal's `Aarambh_Stage` shows "Booking payment pending".
+6. Pay with Razorpay test UPI `success@razorpay` (or mark the payment field Paid in Zoho). Expected: stage "Name application to file" in the portal and in Zoho, `Booking_Payment = Paid`, receipt on WhatsApp.
+7. If something doesn't arrive: Settings → Recent webhook problems / Updates Zoho refused.

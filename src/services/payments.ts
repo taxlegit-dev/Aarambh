@@ -13,7 +13,7 @@ import { audit, type Actor, SYSTEM } from "./audit";
 import { changeStage, feeSplitFor, getApplicationWithClient } from "./applications";
 import { cancelPaymentLink, createPaymentLink, fetchPaymentLink, razorpayConfigured, verifyCallbackSignature, type LinkState } from "./razorpay";
 import { sendWhatsApp } from "./whatsapp";
-import { updateZohoDeal, zohoFields } from "./zoho";
+import { flushZohoOutbox, queueZohoUpdate, zohoFields } from "./zoho";
 
 export const PAYMENT_LABEL: Record<PaymentKind, string> = {
   BOOKING: "Booking amount",
@@ -311,6 +311,8 @@ export async function confirmPayment(input: ConfirmInput): Promise<ConfirmResult
       );
       next = "portalUnlocked";
     }
+    // Zoho: mark the payment field Paid, sent after the commit. Not when Zoho itself reported it.
+    if (input.actor.type !== "ZOHO") await queueZohoUpdate(app.id, app.zohoDealId, { [zohoFields()[input.kind]]: "Paid" }, tx);
     // Razorpay links of requests that are no longer open must not take money any more.
     const toCancel = [...others.map((o) => o.razorpayLinkId), input.method === "MANUAL" ? paid.razorpayLinkId : null].filter((x): x is string => Boolean(x));
     return { result: "paid" as const, payment: paid, app, next, toCancel };
@@ -335,11 +337,7 @@ export async function confirmPayment(input: ConfirmInput): Promise<ConfirmResult
       applicationId: app.id,
     });
   }
-  if (input.method === "RAZORPAY_LINK") {
-    const f = zohoFields();
-    const ok = await updateZohoDeal(app.zohoDealId, { [f[input.kind]]: "Paid" });
-    if (app.zohoDealId) await audit(app.id, SYSTEM, ok ? "zoho.updated" : "zoho.update_skipped", { field: f[input.kind] });
-  }
+  await flushZohoOutbox({ applicationId: app.id });
   return { alreadyPaid: false, duplicate: false, payment: paid };
 }
 

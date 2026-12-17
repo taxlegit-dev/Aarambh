@@ -41,8 +41,8 @@ export function ActionForm({
       <Button type="submit" variant={variant} size={size} full={full} disabled={pending}>
         {pending ? "Working…" : submit}
       </Button>
-      {state?.error && <p role="alert" className="text-sm text-danger">{state.error}</p>}
-      {state?.ok && state.message && <p role="status" className="text-sm text-success">{state.message}</p>}
+      {state?.error && <p role="alert" className="whitespace-pre-line text-sm text-danger">{state.error}</p>}
+      {state?.ok && state.message && <p role="status" className="whitespace-pre-line text-sm text-success">{state.message}</p>}
     </form>
   );
 }

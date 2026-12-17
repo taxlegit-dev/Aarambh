@@ -1,5 +1,6 @@
 // Creates the private document bucket in local MinIO. Usage: npm run storage:init
 // Production (AWS S3) buckets are created and configured in AWS, never by this script.
+import "./load-env.mts";
 import { CreateBucketCommand, HeadBucketCommand, S3Client } from "@aws-sdk/client-s3";
 
 const { S3_ENDPOINT, S3_BUCKET, AWS_REGION = "ap-south-1", AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = process.env;
